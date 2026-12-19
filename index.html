@@ -23,7 +23,10 @@
   .row > .grow { flex:1; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:10px; margin-top:10px; }
   .card h2 { font-size:13px; color:var(--dim); font-weight:500; margin:0 0 8px; }
-  video { width:100%; max-height:46vh; background:#000; border-radius:10px; display:block; }
+  video { background:#000; border-radius:10px; display:block; }
+  .vbox { position:relative; width:100%; height:46vh; background:#000; border-radius:10px; overflow:hidden; }
+  .vbox video { position:absolute; left:50%; top:50%; max-width:none; max-height:none; border-radius:0; }
+  #outV { width:100%; max-height:46vh; }
   .time { font:600 20px/1.2 Consolas,monospace; text-align:center; margin:8px 0 2px; }
   .time span { color:var(--dim); font-size:13px; font-weight:400; }
   .tl { position:relative; height:76px; margin:14px 0 6px; touch-action:none; user-select:none; -webkit-user-select:none; cursor:pointer; }
@@ -72,8 +75,12 @@
 
 <div id="editor" class="hidden">
   <div class="card" style="padding:6px">
-    <video id="v" playsinline webkit-playsinline preload="auto" controls></video>
+    <div class="vbox" id="vbox"><video id="v" playsinline webkit-playsinline preload="auto"></video></div>
     <div class="time"><span id="curT">00:00.000</span> <span>/</span> <span id="durT">00:00.000</span></div>
+    <div class="row" style="justify-content:center;margin:4px 0 4px">
+      <button class="btn" id="bRot">🔄 旋转 90°</button>
+      <span class="hint" id="rotInfo" style="margin:0">当前 0° · 点画面可播放/暂停</span>
+    </div>
   </div>
 
   <div class="card">
@@ -175,6 +182,27 @@ let inMs = null, outMs = null, delRanges = [], delA = null, delB = null;
 let undoStack = [], wave = null;
 let previewing = false, exporting = false;
 let ffmpeg = null, ffmpegLoading = false;
+let rotDeg = 0;
+
+function layoutVideo() {
+  const box = $('vbox'); if (!box) return;
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh) return;
+  const boxW = box.clientWidth, boxH = box.clientHeight;
+  const swap = (rotDeg % 180) !== 0;
+  const dw = swap ? vh : vw, dh = swap ? vw : vh;
+  const scale = Math.min(boxW / dw, boxH / dh);
+  v.style.width = (vw * scale) + 'px';
+  v.style.height = (vh * scale) + 'px';
+  v.style.transform = 'translate(-50%,-50%) rotate(' + rotDeg + 'deg)';
+}
+function setRot(deg) {
+  rotDeg = ((deg % 360) + 360) % 360;
+  $('rotInfo').textContent = '当前 ' + rotDeg + '° · 点画面可播放/暂停';
+  layoutVideo();
+}
+$('bRot').onclick = () => setRot(rotDeg + 90);
+v.addEventListener('click', () => { if (!durMs) return; if (v.paused) v.play().catch(() => {}); else v.pause(); });
 
 function toast(msg, ms = 1800) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms); }
 function fmt(ms) { ms = Math.max(0, Math.round(ms)); const m = Math.floor(ms / 60000), s = Math.floor(ms % 60000 / 1000), r = ms % 1000; return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(r).padStart(3, '0'); }
@@ -190,6 +218,7 @@ async function loadFile(f) {
   v.src = URL.createObjectURL(f);
   v.load();
   inMs = outMs = null; delRanges = []; delA = delB = null; undoStack = []; wave = null; previewing = false;
+  setRot(0);
   $('editor').classList.remove('hidden');
   $('result').classList.add('hidden');
   $('status').textContent = '';
@@ -201,7 +230,7 @@ v.addEventListener('loadedmetadata', () => {
   durMs = Math.round(v.duration * 1000);
   $('durT').textContent = fmt(durMs);
   $('jumpMs').max = durMs - 1; $('jumpSec').max = (durMs / 1000).toFixed(3);
-  buildTicks(); refreshUI(); drawWave();
+  buildTicks(); refreshUI(); drawWave(); layoutVideo();
   toast('视频时长 ' + fmt(durMs));
 });
 v.addEventListener('error', () => toast('这个视频格式浏览器无法预览，换一个试试', 3000));
@@ -240,7 +269,7 @@ function drawWave() {
     g.fillRect(x, mid - h / 2, 1, h);
   }
 }
-window.addEventListener('resize', () => { drawWave(); refreshUI(); });
+window.addEventListener('resize', () => { drawWave(); refreshUI(); layoutVideo(); });
 
 // ---------- 时间轴渲染 ----------
 function buildTicks() {
@@ -567,11 +596,15 @@ function stopExport() {
   pending.clear();
 }
 $('bStop').onclick = stopExport;
-function buildArgs(segs, fade, quality, totalMs) {
+function buildArgs(segs, fade, quality, totalMs, rot) {
   const parts = []; const N = segs.length;
+  let vf = '';
+  if (rot === 90) vf = ',transpose=1';
+  else if (rot === 180) vf = ',hflip,vflip';
+  else if (rot === 270) vf = ',transpose=2';
   for (let i = 0; i < N; i++) {
     const a = (segs[i][0] / 1000).toFixed(3), b = (segs[i][1] / 1000).toFixed(3);
-    parts.push(`[0:v]trim=start=${a}:end=${b},setpts=PTS-STARTPTS[v${i}]`);
+    parts.push(`[0:v]trim=start=${a}:end=${b},setpts=PTS-STARTPTS${vf}[v${i}]`);
     parts.push(`[0:a]atrim=start=${a}:end=${b},asetpts=PTS-STARTPTS[a${i}]`);
   }
   const catIn = segs.map((_, i) => `[v${i}][a${i}]`).join('');
@@ -607,7 +640,7 @@ $('bExport').onclick = async () => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     await makeReq('write', { path: 'in.mp4', data: bytes }, [bytes.buffer]);
     if (exportCancelled) throw cancelled();
-    const args = buildArgs(segs, fade, quality, totalMs);
+    const args = buildArgs(segs, fade, quality, totalMs, rotDeg);
     progBase = 0.08; progSpan = 0.87; lastProg = 0;
     setProg(0.08, '正在导出… 0%');
     const code = await makeReq('exec', { args });
@@ -618,7 +651,7 @@ $('bExport').onclick = async () => {
     try { await makeReq('unlink', { path: 'in.mp4' }); await makeReq('unlink', { path: 'out.mp4' }); } catch (e) {}
     if (outBlobUrl) URL.revokeObjectURL(outBlobUrl);
     outBlobUrl = blob;
-    const name = '刻帧_' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.mp4';
+    const name = '视频剪辑_' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.mp4';
     $('outV').src = URL.createObjectURL(blob);
     $('dlLink').href = $('outV').src; $('dlLink').download = name;
     $('bShare').onclick = async () => {
