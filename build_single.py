@@ -3,7 +3,7 @@
 import base64, os, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
-out_name = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, 'dist', '毫秒剪辑_离线单文件.html')
+out_name = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, 'dist', '视频剪辑_离线单文件.html')
 os.makedirs(os.path.dirname(os.path.abspath(out_name)), exist_ok=True)
 
 idx = open(os.path.join(here, 'index.html'), encoding='utf-8').read()
